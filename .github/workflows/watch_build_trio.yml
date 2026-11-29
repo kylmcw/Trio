@@ -1,0 +1,61 @@
+# -----------------------------------------------------------------------------
+# Workflow: `watch_build_trio.yml`
+#
+# Fork-only watchdog. "4. Build Trio" has been found switched off
+# ("disabled_manually") with no matching disable event in the owner's security
+# log. A disabled workflow cannot report on itself, so this separate workflow
+# checks its state once a day and FAILS when it is not active. A failed
+# scheduled run triggers GitHub's normal Actions failure notification
+# (email / GitHub app, per your notification settings).
+#
+# It only reads state (actions: read). It does not re-enable anything.
+# Note: scheduled workflows only run from the default branch.
+# -----------------------------------------------------------------------------
+
+name: zz Watch Build Trio state
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 14 * * *" # daily at UTC 14:17
+
+permissions:
+  actions: read
+
+jobs:
+  check:
+    name: Check that Build Trio is enabled
+    if: github.repository_owner != 'nightscout'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Read workflow state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_FILE: build_trio.yml
+        run: |
+          set -euo pipefail
+
+          info=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_FILE")
+          state=$(jq -r '.state' <<<"$info")
+          updated=$(jq -r '.updated_at' <<<"$info")
+          url=$(jq -r '.html_url' <<<"$info")
+
+          echo "Build Trio state: $state (last changed $updated)"
+
+          if [ "$state" = "active" ]; then
+            echo "### :white_check_mark: Build Trio is enabled" >> "$GITHUB_STEP_SUMMARY"
+            echo "State \`$state\`, last changed \`$updated\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          {
+            echo "### :rotating_light: Build Trio is NOT enabled"
+            echo "- State: \`$state\`"
+            echo "- Last state change (UTC): \`$updated\`"
+            echo "- Re-enable it from the Actions tab: $url"
+            echo "- Note this timestamp for GitHub Support."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::error title=Build Trio disabled::4. Build Trio is '$state' since $updated (UTC). Re-enable it in the Actions tab."
+          exit 1
